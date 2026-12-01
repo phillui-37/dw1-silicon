@@ -1,9 +1,9 @@
 name: build
 
-# Runs on the project's own machines, not GitHub-hosted runners:
-# - windows: this PC's self-hosted runners (phils-pc-win / phils-pc-win-b)
-# - linux: the WSL podman-machine's self-hosted runner (phils-pc-linux), which carries
-#   the full toolchain (rustup nightly, clang, SDL3 build deps, Vulkan loader).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 on:
   push:
     branches: [windows-port, main]
@@ -13,7 +13,8 @@ on:
 jobs:
   build:
     name: windows (${{ matrix.version }})
-    runs-on: [self-hosted, windows]
+    runs-on: windows-latest
+    timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
     strategy:
@@ -25,17 +26,24 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: Swatinem/rust-cache@v2
+
       - name: Toolchain
         shell: pwsh
         run: |
-          $env:PATH = "$env:USERPROFILE\scoop\apps\llvm\current\bin;" + $env:PATH
-          $env:LIBCLANG_PATH = "$env:USERPROFILE\scoop\apps\llvm\current\bin"
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path "$llvm\clang.exe")) {
+            choco install llvm --no-progress -y
+          }
+          $env:PATH = "$llvm;" + $env:PATH
+          $env:LIBCLANG_PATH = $llvm
           "PATH={0}" -f $env:PATH | Out-File -FilePath $env:GITHUB_ENV -Append
           "LIBCLANG_PATH={0}" -f $env:LIBCLANG_PATH | Out-File -FilePath $env:GITHUB_ENV -Append
           rustc --version
           cargo --version
           clang --version
           python --version
+          python -m pip install --quiet pyyaml
 
       - name: Build (${{ matrix.version }})
         env:
@@ -54,7 +62,8 @@ jobs:
 
   build-linux:
     name: linux (${{ matrix.version }})
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
     strategy:
@@ -66,15 +75,19 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Toolchain
+      - name: Install build dependencies
         run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
+          sudo apt-get update
+          sudo apt-get install --yes clang libclang-dev cmake pkg-config libvulkan-dev python3-yaml libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libibus-1.0-dev libpipewire-0.3-dev libdecor-0-dev
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify toolchain
+        run: |
           rustc --version
           cargo --version
           clang --version
           python3 --version
-          python3 -m pip install --user -q pyyaml 2>/dev/null || true
 
       - name: Build (${{ matrix.version }})
         env:
