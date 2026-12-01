@@ -78,7 +78,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang libclang-dev cmake pkg-config libvulkan-dev python3-yaml libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+          sudo apt-get install --yes clang libclang-dev cmake pkg-config libvulkan-dev python3-yaml libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev libgl1-mesa-dev libegl1-mesa-dev libibus-1.0-dev libpipewire-0.3-dev libdecor-0-dev
 
       - uses: Swatinem/rust-cache@v2
 
