@@ -375,11 +375,22 @@ fn bytemuck_f32(v: &[f32]) -> &[u8] {
 pub struct Renderer {
     surface: Surface<'static>,
     config: SurfaceConfiguration,
+    /// The selected GPU adapter and backend, for startup diagnostics.
+    adapter_info: AdapterInfo,
     /// The largest drawable or picture side the GPU takes.
     max_size: u32,
     painter: Painter,
     /// Frames that couldn't get a window texture (occluded, timed out).
     pub skipped: u64,
+}
+
+/// Formats a `wgpu::AdapterInfo` concisely for startup diagnostics.
+pub fn format_adapter_info(info: &AdapterInfo) -> String {
+    format_adapter(&info.name, info.backend, info.device_type)
+}
+
+fn format_adapter(name: &str, backend: Backend, device_type: DeviceType) -> String {
+    format!("{name} ({backend:?}, {device_type:?})")
 }
 
 /// A picture to show: `w x h` pixels of 0x00RRGGBB.
@@ -404,6 +415,7 @@ impl Renderer {
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
+        let adapter_info = adapter.get_info();
         // The adapter's own limits: a window across large displays can be wider than the
         // default 8192 pixels.
         let limits = adapter.limits();
@@ -436,6 +448,7 @@ impl Renderer {
         Ok(Renderer {
             surface,
             config,
+            adapter_info,
             max_size,
             painter: Painter::new(device, queue, format),
             skipped: 0,
@@ -457,6 +470,11 @@ impl Renderer {
         };
         // SAFETY: the caller keeps the window alive.
         unsafe { Renderer::new(target, w, h) }
+    }
+
+    /// The selected GPU adapter info (name, backend, device type), for startup logs.
+    pub fn adapter_info(&self) -> &AdapterInfo {
+        &self.adapter_info
     }
 
     /// The window's present mode, for the log.
@@ -778,6 +796,22 @@ mod tests {
         }
         assert_eq!(out[7 * 640 + 4], 0xff);
         assert_eq!(out[11 * 640 + 5], 0xff);
+    }
+
+    #[test]
+    fn formats_adapter_info_with_name_backend_and_type() {
+        assert_eq!(
+            format_adapter("Example GPU", Backend::Vulkan, DeviceType::DiscreteGpu),
+            "Example GPU (Vulkan, DiscreteGpu)"
+        );
+        assert_eq!(
+            format_adapter("Apple M3", Backend::Metal, DeviceType::IntegratedGpu),
+            "Apple M3 (Metal, IntegratedGpu)"
+        );
+        assert_eq!(
+            format_adapter("Example DX12", Backend::Dx12, DeviceType::DiscreteGpu),
+            "Example DX12 (Dx12, DiscreteGpu)"
+        );
     }
 
     #[test]
