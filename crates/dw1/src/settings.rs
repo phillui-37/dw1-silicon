@@ -20,6 +20,44 @@ pub enum Scale {
     Fixed(u32),
 }
 
+/// Validated runtime language pack id (`default` or `[a-zA-Z0-9_-]{1,31}`), stored inline
+/// so `Settings` stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LanguageId {
+    buf: [u8; 32],
+    len: u8,
+}
+
+impl LanguageId {
+    pub fn default_id() -> Self {
+        Self::parse("default").unwrap()
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let bytes = raw.as_bytes();
+        if bytes.is_empty()
+            || bytes.len() > 31
+            || !bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+        {
+            return Err(format!(
+                "language must be 1..31 ASCII letters, digits, '_' or '-', not {raw:?}"
+            ));
+        }
+        let mut buf = [0u8; 32];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self {
+            buf,
+            len: bytes.len() as u8,
+        })
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len as usize]).unwrap_or("default")
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub scale: Scale,
@@ -33,6 +71,7 @@ pub struct Settings {
     pub keyboard_bindings: [i32; 16],
     pub gamepad_bindings: [i32; 16],
     pub input_mode: InputMode,
+    pub language: LanguageId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +94,7 @@ impl Default for Settings {
             keyboard_bindings: [29, 27, 4, 22, 40, 229, 20, 26, 30, 31, 82, 79, 81, 80, 0, 0],
             gamepad_bindings: [1, 2, 3, 4, 7, 5, 10, 11, 109, 111, 12, 15, 13, 14, 0, 0],
             input_mode: InputMode::Auto,
+            language: LanguageId::default_id(),
         }
     }
 }
@@ -151,6 +191,7 @@ impl Settings {
                     v => return Err(format!("fit is integer or fill, not {v:?}")),
                 }
             }
+            "language" => self.language = LanguageId::parse(value)?,
             _ => return Err(format!("unknown setting {key:?}")),
         }
         Ok(())
@@ -164,6 +205,7 @@ impl Settings {
             ("DW1_PGXP", "no_wobble"),
             ("DW1_FULL_COLOUR", "full_colour"),
             ("DW1_FIT", "fit"),
+            ("DW1_LANG_RUNTIME", "language"),
         ] {
             if let Some(v) = var(env).filter(|v| !v.is_empty())
                 && let Err(e) = self.set(key, v.trim())
@@ -212,10 +254,12 @@ impl Settings {
              keyboard_bindings = {keyboard}\n\
              gamepad_bindings = {gamepad}\n\
              input_mode = {}\n\
+             language = {}\n\
 ",
             self.no_wobble, self.full_colour, self.fullscreen, self.volume,
             match self.window_mode { WindowMode::Windowed => "windowed", WindowMode::Borderless => "borderless", WindowMode::Exclusive => "exclusive" }, self.window_size,
-            match self.input_mode { InputMode::Auto => "auto", InputMode::Keyboard => "keyboard", InputMode::Gamepad => "gamepad" }
+            match self.input_mode { InputMode::Auto => "auto", InputMode::Keyboard => "keyboard", InputMode::Gamepad => "gamepad" },
+            self.language.as_str()
         )
     }
 
@@ -306,6 +350,12 @@ mod tests {
         assert_eq!(s.scale, Scale::Fixed(1));
         assert_eq!(s.fit, Fit::Fill);
         assert!(s.no_wobble);
+
+        let mut lang = Settings::default();
+        lang.apply_env(|k| (k == "DW1_LANG_RUNTIME").then(|| "zh_hant".into()));
+        assert_eq!(lang.language.as_str(), "zh_hant");
+        assert!(LanguageId::parse("../escape").is_err());
+        assert!(LanguageId::parse("").is_err());
     }
 
     #[test]

@@ -1,0 +1,9 @@
+# Sample translation YAML matching decomp/text/**/*.yaml.
+# Validate coverage with:
+#   python3 tools/build_font_pack.py docs/localization-template/font-sample.json \
+#     -o /tmp/font.dwf1 --check-text docs/localization-template/text-sample.yaml --lang zh_hant
+SAMPLE_LABELS:
+  entries:
+    - name: STR_SAMPLE_HP
+      ja: 体力
+      zh_hant: 体力

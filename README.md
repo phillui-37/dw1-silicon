@@ -184,8 +184,11 @@ cells. Any character you write **must be in that table** or it draws as a hollow
   render correctly. This includes most common kanji and all kana.
 - The build fails loudly (`gen_text.py: no Shift-JIS character for ...`) if a character
   can't be encoded at all — a useful safety net.
-- Full details, coverage percentages, and a proposal for a replaceable font pack are in
-  [docs/i18n-font-notes.md](docs/i18n-font-notes.md).
+- Full details, coverage percentages, and the replaceable font pack architecture are in
+  [docs/i18n-font-notes.md](docs/i18n-font-notes.md); see
+  [docs/community-localization.md](docs/community-localization.md) and
+  `docs/localization-template/` for runtime `DWF1` font packs, language switching, and the
+  offline pack builder (`tools/build_font_pack.py`).
 
 ### Example: the zh_hant POC
 
