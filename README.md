@@ -1,6 +1,6 @@
 # dw1-silicon
 
-A native port of **Digimon World** (PlayStation, 1999; USA release SLUS-01032) for
+A native port of **Digimon World** (PlayStation, 1999; USA release SLUS-01032 and Japan Rev 1 release SLPS-017.97) for
 **Windows**, **Linux** and **macOS**, through [wgpu](https://wgpu.rs): Metal on a Mac, Vulkan
 on Windows and Linux, DX12 as Windows' fallback. The default decomp target is the US
 release; `DW1_VERSION=jp_rev1` builds the JP Rev 1 target instead.
@@ -200,11 +200,15 @@ These are deliberately limited to glyphs the shipped font already has.
 
 ## You need your own copy of the game
 
-This repository contains no game data: no disc image, no assets, no text, no music. The
-port reads your own disc image of Digimon World (USA) and checks it against the known good
-dump's hash before it starts. The app you build holds code and text made from the game, so it's
-for your own Mac: please don't share it. Please don't open issues asking where to get the
-game.
+This repository contains no game disc data: no disc image, no textures, no models, no movies,
+and no audio. The port reads your own `.cue`/`.bin` disc image of Digimon World — either the
+USA release (`SLUS-01032`, default build) or the Japan Rev 1 release (`SLPS-017.97`,
+`DW1_VERSION=jp_rev1`) — and verifies its SHA-1 before starting on Windows, Linux, or macOS.
+
+Prebuilt Windows and Linux binaries published in this fork's GitHub Releases bundle only the
+native runtime compiled with the open-source [dw_decomp](https://github.com/jype0/dw_decomp)
+code/text and include no disc assets; players still supply their own legally obtained disc
+image at runtime. Please don't open issues asking where to get the game.
 
 ## Credits
 
