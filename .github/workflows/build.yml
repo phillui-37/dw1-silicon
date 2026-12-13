@@ -86,5 +86,7 @@ jobs:
           DW1_VERSION: ${{ matrix.version }}
         run: cargo test --workspace
 
-      - name: Test Linux desktop launcher
-        run: python3 -m unittest discover -s tools -p test_install_desktop.py -v
+      - name: Test Linux packaging and desktop launcher
+        run: |
+          python3 -m unittest discover -s tools -p test_install_desktop.py -v
+          python3 -m unittest discover -s tools -p test_package_linux_release.py -v
