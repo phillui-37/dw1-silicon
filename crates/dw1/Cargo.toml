@@ -1,6 +1,6 @@
 [package]
 name = "dw1"
-description = "Digimon World as a native Apple Silicon app"
+description = "Digimon World as a native cross-platform app (macOS, Windows, Linux)"
 version = "0.1.1"
 edition.workspace = true
 license.workspace = true

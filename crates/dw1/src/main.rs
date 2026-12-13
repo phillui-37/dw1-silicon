@@ -1,4 +1,4 @@
-//! Digimon World as a native Apple Silicon app.
+//! Digimon World as a native app (macOS, Windows, Linux).
 //!
 //! For now (Phase 2) the whole game C is linked and its `main()` runs until the first SDK call
 //! with no Rust implementation, which stops the program with that call's name.
