@@ -327,22 +327,32 @@ fn insert_cards(keep: bool) {
 
 /// The saves to start the slots with: the cards earlier builds kept in the save directory
 /// (`card1.mcd`, `card2.mcd`), else `DW1_CARD1`/`DW1_CARD2`; card 1's saves keep their slots.
-/// DuckStation's memory card 1 for Digimon World (USA), if it has one.
+/// DuckStation's memory card 1 filenames for the compiled `DW1_VERSION`, in preference order.
+fn duckstation_card_names(version: &str) -> &'static [&'static str] {
+    match version {
+        "us" => &["Digimon World (USA)_1.mcd"],
+        "jp_rev1" => &[
+            "DigimonWorld (Japan) (Rev 1)_1.mcd",
+            "Digimon World (Japan) (Rev 1)_1.mcd",
+        ],
+        _ => &[],
+    }
+}
+
+/// DuckStation's memory card 1 for this build's target version, if it has one.
 fn duckstation_card() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
-    let card = {
-        let home = std::env::var_os("HOME")?;
-        std::path::PathBuf::from(home)
-            .join("Library/Application Support/DuckStation/memcards/Digimon World (USA)_1.mcd")
-    };
+    let dir = std::env::var_os("HOME").map(|home| {
+        std::path::PathBuf::from(home).join("Library/Application Support/DuckStation/memcards")
+    })?;
     #[cfg(windows)]
-    let card = dirs::document_dir()?.join(
-        "DuckStation/memcards/Digimon World (USA)_1.mcd",
-    );
+    let dir = dirs::document_dir()?.join("DuckStation/memcards");
     #[cfg(all(unix, not(target_os = "macos")))]
-    let card = dirs::config_dir()?
-        .join("duckstation/memcards/Digimon World (USA)_1.mcd");
-    card.exists().then_some(card)
+    let dir = dirs::config_dir()?.join("duckstation/memcards");
+    duckstation_card_names(decomp_c::DW1_VERSION)
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.exists())
 }
 
 fn seed_saves(dir: Option<&std::path::Path>) -> Result<saves::Saves, String> {

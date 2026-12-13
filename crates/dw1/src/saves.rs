@@ -40,9 +40,19 @@ use psyq::libmcrd::{BLOCK, Card, CardKeeper, write_atomic};
 /// Slots, as many as a memory card has blocks (Ember, 2026-10-14).
 pub const SLOTS: usize = 15;
 
-/// The US game's save file names, then the slot as one hex digit (`SAVE_FILE_NAME`,
-/// `HEX_DIGITS`; `loadSaveSlotData` reads it back).
-const PREFIX: &[u8] = b"BASLUS-01032DMR";
+/// The game's save file name prefixes per decomp target, followed by one hex slot digit
+/// (`SAVE_FILE_NAME`, `HEX_DIGITS` in `main_menu.c`; `loadSaveSlotData` reads it back).
+const US_PREFIX: &[u8] = b"BASLUS-01032DMR";
+const JP_PREFIX: &[u8] = b"BISLPS-01797DMR";
+const EU_PREFIX: &[u8] = b"BESLES-02914DMR";
+
+fn prefix_for(version: &str) -> &'static [u8] {
+    match version {
+        "us" => US_PREFIX,
+        "eu" => EU_PREFIX,
+        _ => JP_PREFIX,
+    }
+}
 
 /// `sizeof(SavegamePayload)`.
 pub const PAYLOAD: usize = 0xF00;
@@ -67,9 +77,9 @@ unsafe extern "C" {
 /// The saves, by slot (0-based), each one `SavegamePayload`.
 pub type Saves = BTreeMap<usize, Vec<u8>>;
 
-/// The slot a card file name is for, if it's a DW1 save.
-fn slot_of(name: &[u8]) -> Option<usize> {
-    let digit = name.strip_prefix(PREFIX)?;
+/// The slot a card file name is for under `version`, if it's a DW1 save for that version.
+fn slot_of_version(version: &str, name: &[u8]) -> Option<usize> {
+    let digit = name.strip_prefix(prefix_for(version))?;
     let slot = match digit {
         [d @ b'0'..=b'9'] => (d - b'0') as usize,
         [d @ b'A'..=b'E'] => (d - b'A') as usize + 10,
@@ -78,10 +88,34 @@ fn slot_of(name: &[u8]) -> Option<usize> {
     Some(slot)
 }
 
-fn name_of(slot: usize) -> Vec<u8> {
-    let mut name = PREFIX.to_vec();
+/// The slot a card file name is for, if it's a DW1 save for this build's `DW1_VERSION`.
+fn slot_of(name: &[u8]) -> Option<usize> {
+    slot_of_version(decomp_c::DW1_VERSION, name)
+}
+
+fn name_of_version(version: &str, slot: usize) -> Vec<u8> {
+    let mut name = prefix_for(version).to_vec();
     name.push(b"0123456789ABCDE"[slot]);
     name
+}
+
+fn name_of(slot: usize) -> Vec<u8> {
+    name_of_version(decomp_c::DW1_VERSION, slot)
+}
+
+/// Subdirectory under `save_dir` holding `.dw1save` files for `version`. Keeps `saves` for
+/// `us` (backward-compatible with upstream) and scopes other targets separately so `us` and
+/// `jp_rev1` builds do not mix saves.
+fn slots_dir_name(version: &str) -> String {
+    if version == "us" {
+        "saves".to_string()
+    } else {
+        format!("saves-{version}")
+    }
+}
+
+fn seeding_dir_name(version: &str) -> String {
+    format!("{}.seeding", slots_dir_name(version))
 }
 
 fn file_name(slot: usize) -> String {
@@ -391,20 +425,28 @@ pub fn read_card(path: &Path) -> Result<Card, String> {
     Card::from_bytes(&bytes).ok_or_else(|| format!("{} is not a 128 KB card image", path.display()))
 }
 
-/// The slots directory in `save_dir` (`saves/`), made the first time from `seeds` (the saves
-/// to start with): written in full to a temporary directory, then renamed into place, so a run
-/// that stops halfway seeds again next time. Returns it and the saves in it. The caller holds
-/// the save directory's lock.
+/// The slots directory in `save_dir` (`saves/` for `us`, `saves-<version>/` otherwise), made
+/// the first time from `seeds` (the saves to start with): written in full to a temporary
+/// directory, then renamed into place, so a run that stops halfway seeds again next time.
+/// Returns it and the saves in it. The caller holds the save directory's lock.
 pub fn open(
     save_dir: &Path,
     seeds: impl FnOnce() -> Result<Saves, String>,
 ) -> Result<(PathBuf, Saves), String> {
-    let slots = save_dir.join("saves");
+    open_for(save_dir, decomp_c::DW1_VERSION, seeds)
+}
+
+fn open_for(
+    save_dir: &Path,
+    version: &str,
+    seeds: impl FnOnce() -> Result<Saves, String>,
+) -> Result<(PathBuf, Saves), String> {
+    let slots = save_dir.join(slots_dir_name(version));
     let fail = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     match std::fs::metadata(&slots) {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let temp = save_dir.join("saves.seeding");
+            let temp = save_dir.join(seeding_dir_name(version));
             match std::fs::remove_dir_all(&temp) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -456,6 +498,39 @@ mod tests {
     }
 
     #[test]
+    fn card_file_header_and_prefix_match_compiled_version() {
+        unsafe extern "C" {
+            static SAVE_FILE_NAME: [u8; 32];
+        }
+        let c_prefix = unsafe { &SAVE_FILE_NAME[..15] };
+        assert_eq!(
+            &name_of(0)[..15],
+            c_prefix,
+            "Rust save prefix must match compiled C SAVE_FILE_NAME"
+        );
+        let built = card_file(&save(1), 0);
+        assert_eq!(&built[0..4], &[b'S', b'C', 0x13, 0x01]);
+        // Reserved (0x44..0x50) and PocketStation (0x50..0x60) must remain zero (no title overflow).
+        assert!(
+            built[0x44..0x60].iter().all(|&b| b == 0),
+            "title write overflowed into reserved/pocketStation: {:02x?}",
+            &built[0x44..0x60]
+        );
+        // SAVE_ICON_CLUT[0..3] = { 0x0000, 0x575f, 0x3a7a } little-endian at 0x60..0x66.
+        assert_eq!(
+            &built[0x60..0x66],
+            &[0x00, 0x00, 0x5f, 0x57, 0x7a, 0x3a],
+            "iconClut was corrupted"
+        );
+        // SAVE_ICON_FRAMES[0][0..4] = { 0x00, 0x00, 0x00, 0xff } at 0x80..0x84.
+        assert_eq!(
+            &built[0x80..0x84],
+            &[0x00, 0x00, 0x00, 0xff],
+            "iconFrames[0] was corrupted"
+        );
+    }
+
+    #[test]
     fn names_and_files_round_trip() {
         for slot in 0..SLOTS {
             assert_eq!(slot_of(&name_of(slot)), Some(slot));
@@ -464,8 +539,14 @@ mod tests {
             assert_eq!(parse_file(&file_bytes(&data)).unwrap(), data);
             assert_eq!(save_from_card_file(&card_file(&data, slot)).unwrap(), data);
         }
-        assert_eq!(slot_of(b"BASLUS-01032DMRF"), None);
-        assert_eq!(slot_of(b"BASLUS-01032DMW0"), None);
+        assert_eq!(slot_of_version("us", b"BASLUS-01032DMR0"), Some(0));
+        assert_eq!(slot_of_version("us", b"BISLPS-01797DMR0"), None);
+        assert_eq!(slot_of_version("jp_rev1", b"BISLPS-01797DMR0"), Some(0));
+        assert_eq!(slot_of_version("jp_rev1", b"BISLPS-01797DMRE"), Some(14));
+        assert_eq!(slot_of_version("jp_rev1", b"BASLUS-01032DMR0"), None);
+        assert_eq!(slot_of_version("us", b"BASLUS-01032DMRF"), None);
+        assert_eq!(slot_of_version("us", b"BASLUS-01032DMW0"), None);
+        assert_eq!(slot_of_version("jp_rev1", b"BISLPS-01797DMRF"), None);
         assert_eq!(slot_of_file("slot-16.dw1save"), None);
         let mut bad = file_bytes(&save(1));
         bad[HEADER + 5] ^= 1;
@@ -507,7 +588,7 @@ mod tests {
         saves.insert(2, save(1));
         let (dir, loaded) = open(&root, || Ok(saves.clone())).unwrap();
         assert_eq!(loaded, saves);
-        assert!(!root.join("saves.seeding").exists());
+        assert!(!root.join(seeding_dir_name(decomp_c::DW1_VERSION)).exists());
 
         let mut keeper = SlotKeeper::new(dir.clone(), saves.clone());
         let mut card = card_with(&saves);
@@ -549,14 +630,33 @@ mod tests {
     #[test]
     fn an_interrupted_seed_is_done_again() {
         let root = temp_dir("seed");
-        std::fs::create_dir_all(root.join("saves.seeding")).unwrap();
-        std::fs::write(root.join("saves.seeding/slot-01.dw1save"), b"half").unwrap();
+        let seeding = root.join(seeding_dir_name(decomp_c::DW1_VERSION));
+        std::fs::create_dir_all(&seeding).unwrap();
+        std::fs::write(seeding.join("slot-01.dw1save"), b"half").unwrap();
         let mut saves = Saves::new();
         saves.insert(0, save(3));
         let (_, loaded) = open(&root, || Ok(saves.clone())).unwrap();
         assert_eq!(loaded, saves);
         let failed = open(&temp_dir("seed-fail"), || Err("no seed".into()));
         assert!(failed.is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn open_for_scopes_save_directories_by_version() {
+        let root = temp_dir("version-scope");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut us_saves = Saves::new();
+        us_saves.insert(0, save(1));
+        let mut jp_saves = Saves::new();
+        jp_saves.insert(0, save(2));
+
+        let (us_dir, us_loaded) = open_for(&root, "us", || Ok(us_saves.clone())).unwrap();
+        let (jp_dir, jp_loaded) = open_for(&root, "jp_rev1", || Ok(jp_saves.clone())).unwrap();
+        assert_eq!(us_dir, root.join("saves"));
+        assert_eq!(jp_dir, root.join("saves-jp_rev1"));
+        assert_eq!(us_loaded, us_saves);
+        assert_eq!(jp_loaded, jp_saves);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
