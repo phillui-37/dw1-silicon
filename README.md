@@ -74,6 +74,18 @@ cargo build --workspace --release
 # binary at target/release/dw1
 ```
 
+**Portable Linux release archive (Ubuntu 22.04 / glibc 2.35 baseline)**:
+
+To avoid tying release binaries to a newer host glibc, build and package inside the pinned Ubuntu 22.04 container:
+
+```sh
+podman build -f packaging/Containerfile.linux-release -t dw1-linux-release .
+podman run --rm -v "$PWD:/src:ro" -v "$PWD/dist-linux:/out" dw1-linux-release \
+  python3 /src/tools/package_linux_release.py --repo /src --out-dir /out --target-dir /tmp/dw1-target --disc-target jp_rev1 --max-glibc 2.35
+```
+
+This builds `dw1`, verifies that the highest linked `GLIBC_*` symbol is `<= 2.35`, runs a CLI smoke test, and writes `dw1-native-linux-x86_64-jp_rev1.tar.gz` with `RUNTIME.txt` and `SOURCE.txt`.
+
 **JP Rev 1 build** (all platforms) — add the env var:
 
 ```sh

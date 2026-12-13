@@ -1,0 +1,47 @@
+# Pinned Ubuntu 22.04 (glibc 2.35) build environment for portable Linux x86_64 releases.
+# Binaries built here run on Ubuntu 22.04/24.04, Debian 12+, SteamOS 3+, and newer distros.
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    binutils \
+    build-essential \
+    ca-certificates \
+    clang \
+    cmake \
+    curl \
+    git \
+    libasound2-dev \
+    libclang-dev \
+    libdbus-1-dev \
+    libdecor-0-dev \
+    libdrm-dev \
+    libegl1-mesa-dev \
+    libgbm-dev \
+    libgl1-mesa-dev \
+    libpulse-dev \
+    libudev-dev \
+    libwayland-dev \
+    libx11-dev \
+    libxcursor-dev \
+    libxext-dev \
+    libxi-dev \
+    libxinerama-dev \
+    libxkbcommon-dev \
+    libxkbcommon-x11-dev \
+    libxrandr-dev \
+    libxss-dev \
+    libxtst-dev \
+    ninja-build \
+    pkg-config \
+    python3 \
+    python3-yaml \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install the nightly Rust toolchain matching rust-toolchain.toml.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain nightly
+
+ENV PATH="/root/.cargo/bin:${PATH}"
+WORKDIR /src
