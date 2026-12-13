@@ -11,6 +11,7 @@ mod applog;
 mod canon;
 mod disc;
 mod headless;
+mod i18n;
 mod launch;
 mod pc_text;
 mod replay;
@@ -558,6 +559,7 @@ fn main() {
     // The disc before the saves: the slots' text patches (`pc_text`) read it. The window build
     // opens its window first, so the first-run screen can ask for the image.
     let mut window = None;
+    let mut configured_language = "default".to_string();
     if headless {
         match open_disc() {
             Ok(disc) => psyq::libcd::insert_disc(disc),
@@ -575,11 +577,13 @@ fn main() {
                 if settings_only { w.settings_screen(); return; }
                 let disc = w.find_disc(disc::at_startup());
                 psyq::libcd::insert_disc(disc);
+                configured_language = w.language().to_string();
                 window = Some(w);
             }
             Err(e) => applog::fatal(&format!("cannot open the window: {e}")),
         }
     }
+    i18n::apply_at_startup(&configured_language);
     // Headless runs keep saves only when asked to (`DW1_SAVE_DIR` set): the replays write
     // nothing. The window build has save slots; headless runs have the memory cards the
     // emulator comparisons need (`DW1_SAVES=slots` or `cards` to choose).

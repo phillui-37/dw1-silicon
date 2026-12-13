@@ -522,6 +522,11 @@ impl Window {
         Ok(w)
     }
 
+    /// Configured runtime language pack id (`"default"` for built-in text/font).
+    pub fn language(&self) -> &str {
+        self.settings.language.as_str()
+    }
+
     fn apply_window_settings(&mut self) {
         let sizes = [(640, 480), (800, 600), (960, 720), (1280, 960), (1600, 1200)];
         let (sw, sh) = sizes[self.settings.window_size.min(4) as usize];

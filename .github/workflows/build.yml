@@ -103,3 +103,4 @@ jobs:
         run: |
           python3 -m unittest discover -s tools -p test_install_desktop.py -v
           python3 -m unittest discover -s tools -p test_package_linux_release.py -v
+          python3 -m unittest discover -s tools -p test_build_font_pack.py -v
