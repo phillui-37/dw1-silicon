@@ -1,6 +1,6 @@
 //! The disc at start-up (Phase 9.1): the image `crate::disc::at_startup` found is checked with
 //! "Checking the disc image" on screen; when none is known yet, or the one known doesn't work,
-//! the window says what it needs and asks for the image with the macOS file dialog (or a `.cue`
+//! the window says what it needs and asks for the image with the system file dialog (or a `.cue`
 //! dropped on the window), checks it and keeps its path for the next runs. Checking reads the
 //! whole image, so it runs on its own thread and the window keeps answering. Drawn like the
 //! splash, before the game starts; it touches no game state.
@@ -55,6 +55,15 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 /// how to choose, or "Checking" while an image is read. `asked`: the player is choosing (else
 /// the image found at start-up is being checked: the title and "Checking" only).
 fn screen(problem: Option<&str>, asked: bool, checking: bool) -> Vec<(String, f32, f32, Rgb)> {
+    screen_for(decomp_c::DW1_VERSION, problem, asked, checking)
+}
+
+fn screen_for(
+    version: &str,
+    problem: Option<&str>,
+    asked: bool,
+    checking: bool,
+) -> Vec<(String, f32, f32, Rgb)> {
     if !asked {
         return vec![
             ("Digimon World".to_string(), 2.0, 78.0, TITLE),
@@ -65,7 +74,7 @@ fn screen(problem: Option<&str>, asked: bool, checking: bool) -> Vec<(String, f3
         ("Digimon World".to_string(), 2.0, 36.0, TITLE),
         ("Choose your disc image".to_string(), 1.0, 74.0, ASK),
         (
-            "Digimon World (USA), SLUS-01032,".to_string(),
+            crate::disc::picker_target_line(version),
             1.0,
             92.0,
             PLAIN,
@@ -220,7 +229,7 @@ impl Window {
         }
     }
 
-    /// Opens the macOS file dialog for a `.cue` or `.bin`; the choice (None if cancelled) comes
+    /// Opens the system file dialog for a `.cue` or `.bin`; the choice (None if cancelled) comes
     /// back on `tx` when the dialog closes. False if it couldn't open.
     fn open_dialog(&self, tx: mpsc::Sender<Option<PathBuf>>) -> bool {
         let filters = [DialogFileFilter {
@@ -271,18 +280,28 @@ mod tests {
     #[test]
     fn every_line_fits_the_grid() {
         let long = "word ".repeat(80);
-        for (asked, checking) in [(true, false), (true, true), (false, true)] {
-            for (text, size, y, _) in screen(Some(&long), asked, checking) {
-                assert!(text.chars().count() as f32 * 8.0 * size <= 320.0, "{text}");
-                assert!(y + 8.0 * size <= 240.0, "{text} at {y}");
+        for version in ["us", "jp_rev1"] {
+            for (asked, checking) in [(true, false), (true, true), (false, true)] {
+                for (text, size, y, _) in screen_for(version, Some(&long), asked, checking) {
+                    assert!(
+                        text.chars().count() as f32 * 8.0 * size <= 320.0,
+                        "{version}: {text}"
+                    );
+                    assert!(y + 8.0 * size <= 240.0, "{version}: {text} at {y}");
+                }
             }
+            assert_eq!(
+                screen_for(version, Some(&long), true, false)
+                    .iter()
+                    .filter(|l| l.3 == PROBLEM)
+                    .count(),
+                PROBLEM_LINES
+            );
         }
-        assert_eq!(
-            screen(Some(&long), true, false)
-                .iter()
-                .filter(|l| l.3 == PROBLEM)
-                .count(),
-            PROBLEM_LINES
-        );
+        let us_lines = screen_for("us", None, true, false);
+        assert!(us_lines.iter().any(|l| l.0.contains("SLUS-01032")));
+        let jp_lines = screen_for("jp_rev1", None, true, false);
+        assert!(jp_lines.iter().any(|l| l.0.contains("SLPS-017.97")));
+        assert!(!jp_lines.iter().any(|l| l.0.contains("SLUS-01032")));
     }
 }

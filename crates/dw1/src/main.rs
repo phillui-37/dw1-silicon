@@ -28,8 +28,9 @@ fn open_disc() -> Result<pack::Disc, String> {
         .unwrap_or_else(disc::repo_image);
     if !path.exists() {
         return Err(format!(
-            "no disc at {}: set DW1_DISC to the .cue of your Digimon World (USA) image",
-            path.display()
+            "no disc at {}: set DW1_DISC to the .cue of your {} image",
+            path.display(),
+            disc::target_title(decomp_c::DW1_VERSION),
         ));
     }
     disc::open_checked(&path).map_err(|e| format!("{}: {e}", path.display()))
