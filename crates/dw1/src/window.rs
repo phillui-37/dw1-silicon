@@ -472,6 +472,11 @@ impl Window {
         }
         // SAFETY: the renderer is dropped before the window (field order in `Window`).
         let renderer = unsafe { Renderer::for_window(&window, pw, ph)? };
+        eprintln!(
+            "dw1: renderer: {} ({:?})",
+            render::format_adapter_info(renderer.adapter_info()),
+            renderer.present_mode(),
+        );
         let settings_path = Settings::path();
         let (kept, settings) = Settings::load(settings_path.as_deref());
         let gamepad_sys = sdl.gamepad().map_err(|e| e.to_string())?;
