@@ -1,18 +1,78 @@
 //! Finding the player's disc image (Phase 9.1). The window build uses, in order: `DW1_DISC`, the
-//! image chosen on an earlier run (`disc.txt` in Application Support), and the repo's
-//! `disc/Digimon World (USA).cue` (a build run where it was made); with none of them it asks
-//! (`Window::choose_disc`). Every image is checked against the redump's SHA-1 before the game
-//! starts, and a wrong one gets a plain message saying what it looks like. The image is only
-//! read: never copied or changed. `DW1_ASK_DISC=1` asks even when an image is known (to choose
-//! another, or to see the first run).
+//! image chosen on an earlier run (`disc.txt` for `us`, `disc-<version>.txt` for other versions,
+//! in the save directory), and the repo's `disc/` image (a build run where it was made); with
+//! none of them it asks (`Window::choose_disc`). Every image is checked against the target
+//! version's SHA-1 before the game starts, and a wrong one gets a plain message saying what it
+//! looks like. The image is only read: never copied or changed. `DW1_ASK_DISC=1` asks even when
+//! an image is known (to choose another, or to see the first run).
 
 use std::path::{Path, PathBuf};
 
 use pack::Disc;
 
+/// Player-facing metadata for the compiled `DW1_VERSION` target.
+struct TargetMeta {
+    title: &'static str,
+    serial: &'static str,
+    release: &'static str,
+    picker_line: &'static str,
+    repo_cue: &'static str,
+}
+
+fn target_meta(version: &str) -> Option<TargetMeta> {
+    match version {
+        "us" => Some(TargetMeta {
+            title: "Digimon World (USA)",
+            serial: "SLUS-01032",
+            release: "the USA release",
+            picker_line: "Digimon World (USA), SLUS-01032,",
+            repo_cue: "Digimon World (USA).cue",
+        }),
+        "jp_rev1" => Some(TargetMeta {
+            title: "Digimon World (JP Rev 1)",
+            serial: "SLPS-017.97",
+            release: "the Japanese Rev 1 release",
+            picker_line: "Digimon World (JP Rev 1), SLPS-017.97,",
+            repo_cue: "DigimonWorld (Japan) (Rev 1).cue",
+        }),
+        _ => None,
+    }
+}
+
+/// Human-readable target title for CLI diagnostics.
+pub fn target_title(version: &str) -> String {
+    match target_meta(version) {
+        Some(meta) => meta.title.to_string(),
+        None => format!("Digimon World ({version})"),
+    }
+}
+
+/// Disc-picker prompt line describing the expected release and serial.
+pub fn picker_target_line(version: &str) -> String {
+    match target_meta(version) {
+        Some(meta) => meta.picker_line.to_string(),
+        None => format!("Digimon World ({version}),"),
+    }
+}
+
+/// File name under the save directory where the chosen disc path is stored for `version`.
+/// Keeps `disc.txt` for `us` (backward-compatible with upstream) and scopes other versions
+/// separately so `us` and `jp_rev1` builds do not collide.
+fn remembered_file_name(version: &str) -> String {
+    if version == "us" {
+        "disc.txt".to_string()
+    } else {
+        format!("disc-{version}.txt")
+    }
+}
+
+fn remembered_file_for(save_dir: &Path, version: &str) -> PathBuf {
+    save_dir.join(remembered_file_name(version))
+}
+
 /// Where the chosen image's path is kept, or None without a home directory.
 fn remembered_file() -> Option<PathBuf> {
-    crate::default_save_dir().map(|d| d.join("disc.txt"))
+    crate::default_save_dir().map(|d| remembered_file_for(&d, decomp_c::DW1_VERSION))
 }
 
 /// The image chosen on an earlier run (the file's first line), if any.
@@ -48,9 +108,17 @@ fn write_remembered(file: &Path, image: &Path) -> std::io::Result<()> {
     std::fs::rename(&tmp, file)
 }
 
+/// The repo's image for `version`, where the build expects it (`DW1_DISC`'s default).
+fn repo_image_for(version: &str) -> PathBuf {
+    let file = target_meta(version).map_or("Digimon World (USA).cue", |m| m.repo_cue);
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../disc")
+        .join(file)
+}
+
 /// The repo's image, where the build expects it (`DW1_DISC`'s default).
 pub fn repo_image() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../disc/Digimon World (USA).cue")
+    repo_image_for(decomp_c::DW1_VERSION)
 }
 
 /// Opens and checks the image at `path` (a `.cue`, or a `.bin` with or without its `.cue`).
@@ -103,7 +171,7 @@ fn open(path: &Path) -> Result<Disc, String> {
         "cue" => Disc::open(path).map_err(|e| match e {
             ref e if gone(e).is_some() => gone(e).unwrap_or_default(),
             pack::DiscError::Cue(_) => "This cue sheet isn't a single-track PlayStation image \
-                                        (the USA release is one MODE2/2352 track)."
+                                        (Digimon World is one MODE2/2352 track)."
                 .to_string(),
             e => format!("The image couldn't be opened: {}.", describe(&e)),
         }),
@@ -139,25 +207,56 @@ fn open(path: &Path) -> Result<Disc, String> {
     }
 }
 
-/// The message for an image whose hash isn't the redump's, from the executable it boots.
+/// The message for an image whose hash isn't the expected one for `DW1_VERSION`, from the
+/// executable it boots.
 fn wrong_image(boot: Option<&str>) -> String {
+    wrong_image_for(decomp_c::DW1_VERSION, boot)
+}
+
+fn wrong_image_for(version: &str, boot: Option<&str>) -> String {
+    let meta = target_meta(version);
+    let title = meta.as_ref().map_or_else(
+        || format!("Digimon World ({version})"),
+        |m| m.title.to_string(),
+    );
+    let serial = meta.as_ref().map_or(version, |m| m.serial);
+    let release = meta.as_ref().map_or(version, |m| m.release);
+
+    if let Some(expected_boot) = pack::expected_boot(version)
+        && boot == Some(expected_boot)
+    {
+        return match version {
+            "us" => "This is the USA release, but the image differs from the known good dump \
+                     (a damaged, patched or translated copy?). The game needs an unmodified \
+                     redump-verified image."
+                .to_string(),
+            "jp_rev1" => "This is a Japanese Digimon World disc (SLPS_017.97), but the image \
+                          differs from the known good JP Rev 1 dump (Rev 0, damaged, patched or \
+                          translated copy?). The game needs an unmodified JP Rev 1 image."
+                .to_string(),
+            _ => format!(
+                "This matches {release} ({expected_boot}), but the image differs from the known \
+                 good dump."
+            ),
+        };
+    }
+
     match boot {
-        Some(pack::USA_BOOT) => "This is the USA release, but the image differs from the known \
-                                 good dump (a damaged, patched or translated copy?). The game \
-                                 needs an unmodified redump-verified image."
-            .to_string(),
-        Some(b) if b.starts_with("SLES") => {
-            format!("This is a European disc ({b}). The game is the USA release (SLUS-01032) only.")
+        Some(b) if version != "us" && (b.starts_with("SLUS") || b.starts_with("SCUS")) => {
+            format!("This is a USA disc ({b}). This build is for {release} ({serial}) only.")
         }
-        Some(b) if b.starts_with("SLPS") || b.starts_with("SCPS") => {
-            format!("This is a Japanese disc ({b}). The game is the USA release (SLUS-01032) only.")
+        Some(b) if !version.starts_with("eu") && (b.starts_with("SLES") || b.starts_with("SCES")) => {
+            format!("This is a European disc ({b}). This build is for {release} ({serial}) only.")
+        }
+        Some(b) if !version.starts_with("jp") && (b.starts_with("SLPS") || b.starts_with("SCPS")) => {
+            format!("This is a Japanese disc ({b}). This build is for {release} ({serial}) only.")
         }
         Some(b) => {
-            format!("This disc boots {b}, not Digimon World (USA). The game needs SLUS-01032.")
+            format!("This disc boots {b}, not {title}. This build needs {serial}.")
         }
-        None => "This isn't a PlayStation disc image the game knows. It needs Digimon World \
-                 (USA), SLUS-01032."
-            .to_string(),
+        None => format!(
+            "This isn't a PlayStation disc image the game knows. It needs {title}, {serial}."
+        ),
     }
 }
 
@@ -284,6 +383,27 @@ mod tests {
     }
 
     #[test]
+    fn remembered_paths_are_scoped_by_version() {
+        let dir = std::env::temp_dir().join(format!("dw1-disc-scope-{}", std::process::id()));
+        let us_file = remembered_file_for(&dir, "us");
+        let jp_file = remembered_file_for(&dir, "jp_rev1");
+        assert_eq!(us_file.file_name().and_then(|n| n.to_str()), Some("disc.txt"));
+        assert_eq!(
+            jp_file.file_name().and_then(|n| n.to_str()),
+            Some("disc-jp_rev1.txt")
+        );
+        assert_ne!(us_file, jp_file);
+
+        let us_img = Path::new("/Games/Digimon World (USA).cue");
+        let jp_img = Path::new("/Games/DigimonWorld (Japan) (Rev 1).cue");
+        write_remembered(&us_file, us_img).unwrap();
+        write_remembered(&jp_file, jp_img).unwrap();
+        assert_eq!(read_remembered(&us_file).as_deref(), Some(us_img));
+        assert_eq!(read_remembered(&jp_file).as_deref(), Some(jp_img));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_real_image_checks_out_when_present() {
         let repo = repo_image();
         if !repo.exists() {
@@ -291,7 +411,10 @@ mod tests {
             return;
         }
         let disc = open_checked(&repo).unwrap();
-        assert_eq!(disc.boot_name().as_deref(), Some(pack::USA_BOOT));
+        assert_eq!(
+            disc.boot_name().as_deref(),
+            pack::expected_boot(decomp_c::DW1_VERSION)
+        );
         // the .bin alone (its .cue beside it is used)
         let bin = repo.with_extension("bin");
         if bin.exists() {
@@ -301,9 +424,31 @@ mod tests {
 
     #[test]
     fn a_wrong_release_is_named() {
-        assert!(wrong_image(Some("SLUS_010.32")).contains("differs from the known good dump"));
-        assert!(wrong_image(Some("SLES_028.14")).contains("European"));
-        assert!(wrong_image(Some("SLPS_017.97")).contains("Japanese"));
-        assert!(wrong_image(Some("SCUS_944.26")).contains("boots SCUS_944.26"));
+        // USA target diagnostics
+        assert!(wrong_image_for("us", Some("SLUS_010.32")).contains("differs from the known good dump"));
+        let us_eu = wrong_image_for("us", Some("SLES_028.14"));
+        assert!(us_eu.contains("European") && us_eu.contains("SLUS-01032"), "{us_eu}");
+        let us_jp = wrong_image_for("us", Some("SLPS_017.97"));
+        assert!(us_jp.contains("Japanese") && us_jp.contains("SLUS-01032"), "{us_jp}");
+        assert!(wrong_image_for("us", Some("SCUS_944.26")).contains("boots SCUS_944.26"));
+        assert!(wrong_image_for("us", None).contains("SLUS-01032"));
+
+        // JP Rev 1 target diagnostics
+        let jp_bad = wrong_image_for("jp_rev1", Some("SLPS_017.97"));
+        assert!(
+            jp_bad.contains("differs from the known good JP Rev 1 dump"),
+            "{jp_bad}"
+        );
+        assert!(!jp_bad.contains("SLUS-01032"), "{jp_bad}");
+        let jp_us = wrong_image_for("jp_rev1", Some("SLUS_010.32"));
+        assert!(jp_us.contains("USA disc") && jp_us.contains("SLPS-017.97"), "{jp_us}");
+        let jp_eu = wrong_image_for("jp_rev1", Some("SLES_028.14"));
+        assert!(jp_eu.contains("European") && jp_eu.contains("SLPS-017.97"), "{jp_eu}");
+        let jp_other = wrong_image_for("jp_rev1", Some("SLPS_000.01"));
+        assert!(
+            jp_other.contains("boots SLPS_000.01") && jp_other.contains("SLPS-017.97"),
+            "{jp_other}"
+        );
+        assert!(wrong_image_for("jp_rev1", None).contains("SLPS-017.97"));
     }
 }

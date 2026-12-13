@@ -1,4 +1,4 @@
-//! The start-up splash: a few lines of text on a dark screen that say this is the native Mac
+//! The start-up splash: a few lines of text on a dark screen that say this is the native
 //! build, so it can't be taken for the PS1 original. Drawn with SDL's debug font on a software
 //! canvas the window's size, shown through the renderer before the game starts; it touches no
 //! GPU, clock, pad or game state. `DW1_SPLASH_SHOT=<file.png>` saves it at full brightness
@@ -25,19 +25,32 @@ pub(super) type Rgb = (u8, u8, u8);
 
 pub(super) const BACKGROUND: Rgb = (14, 16, 24);
 
+fn platform_line(os: &str) -> &'static str {
+    match os {
+        "macos" => "Native Mac build, written in Rust",
+        "windows" => "Native Windows build, written in Rust",
+        "linux" => "Native Linux build, written in Rust",
+        _ => "Native build, written in Rust",
+    }
+}
+
+fn project_line(os: &str) -> &'static str {
+    match os {
+        "macos" => "loafykitten/dw1-silicon",
+        _ => "phillui-37/dw1-silicon",
+    }
+}
+
 /// (text, size in debug-font cells of 8 px, y on the grid, colour).
-const LINES: [(&str, f32, f32, Rgb); 5] = [
-    ("Digimon World", 2.0, 78.0, (235, 238, 245)),
-    (
-        "Native Mac build, written in Rust",
-        1.0,
-        114.0,
-        (170, 205, 255),
-    ),
-    ("loafykitten/dw1-silicon", 1.0, 130.0, (140, 148, 168)),
-    ("Unofficial fan project", 1.0, 146.0, (100, 108, 126)),
-    ("Press any button", 1.0, 204.0, (90, 96, 112)),
-];
+fn lines_for(os: &str) -> [(&'static str, f32, f32, Rgb); 5] {
+    [
+        ("Digimon World", 2.0, 78.0, (235, 238, 245)),
+        (platform_line(os), 1.0, 114.0, (170, 205, 255)),
+        (project_line(os), 1.0, 130.0, (140, 148, 168)),
+        ("Unofficial fan project", 1.0, 146.0, (100, 108, 126)),
+        ("Press any button", 1.0, 204.0, (90, 96, 112)),
+    ]
+}
 
 /// Brightness of the text at `t` into the splash, 0 to 1.
 fn brightness(t: Duration) -> f32 {
@@ -132,7 +145,8 @@ impl Window {
 
 /// Draws the splash at `brightness` on a `w x h` software canvas into `out` (0x00RRGGBB).
 fn draw_splash(w: u32, h: u32, brightness: f32, out: &mut Vec<u32>) -> Result<(), String> {
-    draw_lines(w, h, &LINES, brightness, out)
+    let lines = lines_for(std::env::consts::OS);
+    draw_lines(w, h, &lines, brightness, out)
 }
 
 /// Draws centred lines of text (text, size in 8 px font cells, y on the 320x240 grid, colour)
@@ -218,15 +232,30 @@ mod tests {
 
     #[test]
     fn every_line_fits_at_any_window_size() {
-        for (ow, oh) in [(960, 720), (1920, 1080), (320, 240), (200, 150), (100, 300)] {
-            let (x, y, w, h) = letterbox(GRID.0, GRID.1, ow, oh);
-            let unit = w / GRID.0 as f32;
-            for (text, size, gy, _) in LINES {
-                let (glyph, (px, py)) = place(text.len(), size, gy, x, y, unit);
-                let right = px + text.len() as f32 * 8.0 * glyph;
-                assert!(px >= x && right <= x + w + 0.01, "{text} at {ow}x{oh}");
-                assert!(py >= y && py + 8.0 * glyph <= y + h, "{text} at {ow}x{oh}");
+        for os in ["macos", "windows", "linux", "freebsd"] {
+            let lines = lines_for(os);
+            for (ow, oh) in [(960, 720), (1920, 1080), (320, 240), (200, 150), (100, 300)] {
+                let (x, y, w, h) = letterbox(GRID.0, GRID.1, ow, oh);
+                let unit = w / GRID.0 as f32;
+                for (text, size, gy, _) in lines {
+                    let (glyph, (px, py)) = place(text.len(), size, gy, x, y, unit);
+                    let right = px + text.len() as f32 * 8.0 * glyph;
+                    assert!(
+                        px >= x && right <= x + w + 0.01,
+                        "{os}: {text} at {ow}x{oh}"
+                    );
+                    assert!(
+                        py >= y && py + 8.0 * glyph <= y + h,
+                        "{os}: {text} at {ow}x{oh}"
+                    );
+                }
             }
         }
+        assert!(platform_line("macos").contains("Mac"));
+        assert!(platform_line("windows").contains("Windows"));
+        assert!(platform_line("linux").contains("Linux"));
+        assert_eq!(project_line("macos"), "loafykitten/dw1-silicon");
+        assert_eq!(project_line("windows"), "phillui-37/dw1-silicon");
+        assert_eq!(project_line("linux"), "phillui-37/dw1-silicon");
     }
 }

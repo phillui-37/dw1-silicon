@@ -84,8 +84,10 @@ pub enum DiscError {
     OutOfRange(u32),
     /// The ISO9660 structures are missing or broken.
     Iso(String),
-    /// The `.bin` isn't the known redump (`Disc::verify`).
+    /// The `.bin` isn't the known redump (`Disc::verify` / `Disc::verify_as`).
     Checksum {
+        version: String,
+        expected: Option<&'static str>,
         found: String,
     },
 }
@@ -102,9 +104,22 @@ impl fmt::Display for DiscError {
             ),
             DiscError::OutOfRange(lba) => write!(f, "sector {lba} is past the end of the disc"),
             DiscError::Iso(m) => write!(f, "bad ISO9660 file system: {m}"),
-            DiscError::Checksum { found } => write!(
+            DiscError::Checksum {
+                version,
+                expected: Some(expected),
+                found,
+            } => write!(
                 f,
-                "the disc image's SHA-1 is {found}, not the expected redump {REDUMP_SHA1}"
+                "the disc image's SHA-1 is {found}, not the expected {version} image {expected}"
+            ),
+            DiscError::Checksum {
+                version,
+                expected: None,
+                found,
+            } => write!(
+                f,
+                "the disc image's SHA-1 is {found}, and target version `{version}` has no known \
+                 expected SHA-1"
             ),
         }
     }
@@ -307,10 +322,15 @@ impl Disc {
     /// An unknown version never verifies.
     pub fn verify_as(&self, version: &str) -> Result<(), DiscError> {
         let found = self.sha1()?;
-        if expected_sha1(version).is_some_and(|expected| found == expected) {
+        let expected = expected_sha1(version);
+        if expected.is_some_and(|sha| found == sha) {
             Ok(())
         } else {
-            Err(DiscError::Checksum { found })
+            Err(DiscError::Checksum {
+                version: version.to_string(),
+                expected,
+                found,
+            })
         }
     }
 
@@ -426,6 +446,18 @@ pub fn parse_boot(cnf: &str) -> Option<String> {
 
 /// The executable the USA release boots ([`Disc::boot_name`]).
 pub const USA_BOOT: &str = "SLUS_010.32";
+
+/// The executable the JP Rev 1 release boots ([`Disc::boot_name`]).
+pub const JP_REV1_BOOT: &str = "SLPS_017.97";
+
+/// The expected `SYSTEM.CNF` boot executable for a decomp version target, if known.
+pub fn expected_boot(version: &str) -> Option<&'static str> {
+    match version {
+        "us" => Some(USA_BOOT),
+        "jp_rev1" => Some(JP_REV1_BOOT),
+        _ => None,
+    }
+}
 
 /// A name without its `;version` and the trailing `.` of an extensionless file.
 fn strip_version(name: &str) -> &str {
@@ -602,6 +634,9 @@ mod tests {
         assert_eq!(expected_sha1("us"), Some(REDUMP_SHA1));
         assert_eq!(expected_sha1("jp_rev1"), Some(JP_REV1_SHA1));
         assert_eq!(expected_sha1("kiosk"), None);
+        assert_eq!(expected_boot("us"), Some(USA_BOOT));
+        assert_eq!(expected_boot("jp_rev1"), Some(JP_REV1_BOOT));
+        assert_eq!(expected_boot("kiosk"), None);
     }
 
     #[test]
@@ -610,8 +645,25 @@ mod tests {
         let disc = Disc::from_memory(vec![0; RAW_SECTOR]).unwrap();
         let mut h = sha1_smol::Sha1::new();
         h.update(&[0; RAW_SECTOR]);
-        assert_eq!(disc.sha1().unwrap(), h.digest().to_string());
-        assert!(matches!(disc.verify(), Err(DiscError::Checksum { .. })));
+        let found = h.digest().to_string();
+        assert_eq!(disc.sha1().unwrap(), found);
+
+        let err_us = disc.verify().unwrap_err();
+        let msg_us = err_us.to_string();
+        assert!(msg_us.contains("us"), "{msg_us}");
+        assert!(msg_us.contains(REDUMP_SHA1), "{msg_us}");
+        assert!(msg_us.contains(&found), "{msg_us}");
+
+        let err_jp = disc.verify_as("jp_rev1").unwrap_err();
+        let msg_jp = err_jp.to_string();
+        assert!(msg_jp.contains("jp_rev1"), "{msg_jp}");
+        assert!(msg_jp.contains(JP_REV1_SHA1), "{msg_jp}");
+        assert!(!msg_jp.contains(REDUMP_SHA1), "{msg_jp}");
+
+        let err_unknown = disc.verify_as("kiosk").unwrap_err();
+        let msg_unknown = err_unknown.to_string();
+        assert!(msg_unknown.contains("kiosk"), "{msg_unknown}");
+        assert!(msg_unknown.contains("no known expected SHA-1"), "{msg_unknown}");
     }
 
     #[test]
